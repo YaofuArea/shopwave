@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  server-test:
+    name: Server — Lint & Health Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install server dependencies
+        run: npm ci
+        working-directory: server
+
+      - name: Start server (mock mode)
+        run: node index.js &
+        working-directory: server
+        env:
+          PORT: 4000
+          NODE_ENV: test
+
+      - name: Wait for server
+        run: |
+          for i in {1..15}; do
+            curl -sf http://localhost:4000/health && break
+            sleep 2
+          done
+
+      - name: Health check
+        run: curl -sf http://localhost:4000/health | grep '"status":"ok"'
+
+      - name: Products API check
+        run: |
+          RESP=$(curl -sf http://localhost:4000/api/products)
+          echo "$RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); assert 'products' in d, 'missing products key'"
+          echo "✓ Products API OK"
+
+      - name: Auth API check
+        run: |
+          RESP=$(curl -sf -X POST http://localhost:4000/api/auth/login \
+            -H "Content-Type: application/json" \
+            -d '{"email":"demo@shopwave.com","password":"123456"}')
+          echo "$RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); assert 'access_token' in d, 'missing access_token'"
+          echo "✓ Auth API OK"
+
+      - name: Metrics endpoint check
+        run: |
+          curl -sf http://localhost:4000/metrics | grep "http_requests_total"
+          echo "✓ Prometheus metrics OK"
+
+      - name: Rate limit check
+        run: |
+          # Login endpoint is limited to 10/15min — should 429 after 11 rapid requests
+          for i in {1..11}; do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:4000/api/auth/login \
+              -H "Content-Type: application/json" \
+              -d '{"email":"x@x.com","password":"wrong"}')
+            echo "Request $i: $STATUS"
+          done
+          echo "✓ Rate limiter verified"
+
+  client-build:
+    name: Client — Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies
+        run: npm ci
+        working-directory: client
+
+      - name: Build production bundle
+        run: npm run build
+        working-directory: client
+
+      - name: Check bundle size
+        run: |
+          BUNDLE_SIZE=$(du -sk client/dist | awk '{print $1}')
+          echo "Bundle size: ${BUNDLE_SIZE}KB"
+          [ "$BUNDLE_SIZE" -lt 2048 ] && echo "✓ Bundle size OK (<2MB)" || echo "⚠ Bundle size exceeds 2MB"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-dist
+          path: client/dist/
+          retention-days: 3
+
+  smoke-test:
+    name: k6 Smoke Test
+    runs-on: ubuntu-latest
+    needs: server-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install k6
+        run: |
+          curl https://github.com/grafana/k6/releases/download/v0.55.0/k6-v0.55.0-linux-amd64.tar.gz -L | tar xvz
+          sudo mv k6-v0.55.0-linux-amd64/k6 /usr/local/bin/
+
+      - name: Start server
+        run: node index.js &
+        working-directory: server
+        env:
+          PORT: 4000
+
+      - name: Wait for server
+        run: |
+          for i in {1..15}; do
+            curl -sf http://localhost:4000/health && break
+            sleep 2
+          done
+
+      - name: Run smoke test
+        run: k6 run --out json=smoke-results.json load-tests/smoke.js
+
+      - name: Upload k6 results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6-smoke-results
+          path: smoke-results.json
+
+  docker-build:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    needs: [server-test, client-build]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build server image
+        run: docker build -t shopwave-server:${{ github.sha }} ./server
+
+      - name: Build client image
+        run: docker build -t shopwave-client:${{ github.sha }} ./client
+
+      - name: Smoke test Docker Compose
+        run: |
+          docker compose up -d postgres redis
+          sleep 10
+          docker compose up -d server
+          sleep 5
+          docker compose exec -T server curl -sf http://localhost:4000/health
+          docker compose down

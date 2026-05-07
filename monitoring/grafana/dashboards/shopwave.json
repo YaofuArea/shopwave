@@ -1,0 +1,77 @@
+{
+  "title": "ShopWave Production Dashboard",
+  "uid": "shopwave-main",
+  "schemaVersion": 38,
+  "refresh": "10s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1, "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "title": "Request Rate (req/s)",
+      "type": "stat",
+      "targets": [{ "expr": "sum(rate(http_requests_total[1m]))", "legendFormat": "req/s" }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+      "fieldConfig": { "defaults": { "unit": "reqps", "thresholds": { "steps": [{"color":"green","value":0},{"color":"yellow","value":50},{"color":"red","value":200}] } } }
+    },
+    {
+      "id": 2, "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "title": "P95 Latency (ms)",
+      "type": "stat",
+      "targets": [{ "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_ms_bucket[1m])) by (le))", "legendFormat": "p95" }],
+      "fieldConfig": { "defaults": { "unit": "ms", "thresholds": { "steps": [{"color":"green","value":0},{"color":"yellow","value":200},{"color":"red","value":500}] } } }
+    },
+    {
+      "id": 3, "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "title": "Error Rate (%)",
+      "type": "stat",
+      "targets": [{ "expr": "sum(rate(http_requests_total{status_code=~'5..'}[1m])) / sum(rate(http_requests_total[1m])) * 100", "legendFormat": "errors %" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "thresholds": { "steps": [{"color":"green","value":0},{"color":"yellow","value":1},{"color":"red","value":5}] } } }
+    },
+    {
+      "id": 4, "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "title": "Cache Hit Rate (%)",
+      "type": "stat",
+      "targets": [{ "expr": "sum(rate(cache_hits_total[5m])) / (sum(rate(cache_hits_total[5m])) + sum(rate(cache_misses_total[5m]))) * 100", "legendFormat": "hit %" }],
+      "fieldConfig": { "defaults": { "unit": "percent", "thresholds": { "steps": [{"color":"red","value":0},{"color":"yellow","value":50},{"color":"green","value":80}] } } }
+    },
+    {
+      "id": 5, "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "title": "Request Throughput by Route",
+      "type": "timeseries",
+      "targets": [{ "expr": "sum by (route) (rate(http_requests_total[1m]))", "legendFormat": "{{route}}" }],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 6, "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "title": "Latency Percentiles",
+      "type": "timeseries",
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum(rate(http_request_duration_ms_bucket[1m])) by (le))", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_ms_bucket[1m])) by (le))", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum(rate(http_request_duration_ms_bucket[1m])) by (le))", "legendFormat": "p99" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms" } }
+    },
+    {
+      "id": 7, "gridPos": { "x": 0, "y": 12, "w": 8, "h": 6 },
+      "title": "Active Connections",
+      "type": "timeseries",
+      "targets": [{ "expr": "active_connections", "legendFormat": "connections" }],
+      "fieldConfig": { "defaults": { "unit": "short", "color": { "fixedColor": "blue", "mode": "fixed" } } }
+    },
+    {
+      "id": 8, "gridPos": { "x": 8, "y": 12, "w": 8, "h": 6 },
+      "title": "Orders Placed (rate/min)",
+      "type": "timeseries",
+      "targets": [{ "expr": "rate(orders_placed_total[1m]) * 60", "legendFormat": "orders/min" }],
+      "fieldConfig": { "defaults": { "unit": "short", "color": { "fixedColor": "green", "mode": "fixed" } } }
+    },
+    {
+      "id": 9, "gridPos": { "x": 16, "y": 12, "w": 8, "h": 6 },
+      "title": "Node.js Heap Used",
+      "type": "timeseries",
+      "targets": [{ "expr": "nodejs_heap_size_used_bytes", "legendFormat": "heap used" }],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    }
+  ]
+}
